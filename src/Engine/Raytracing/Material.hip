@@ -23,8 +23,54 @@ struct Lambertian {
     if (scatterDirection.NearZero())
       scatterDirection = hitRecord.normal;
 
-    scattered = Ray(hitRecord.point, scatterDirection);
+    scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, scatterDirection);
     attenuation = albedo;
+    return true;
+  }
+
+  __device__ Triplet Emitted() const { return Triplet(0, 0, 0); }
+};
+
+struct Clearcoat {
+  Triplet albedo;
+  float clearcoatGloss;
+
+  __host__ __device__ static Clearcoat Make(Triplet albedo = Triplet(1, 1, 1), float clearcoatGloss = 0.1f) {
+    Clearcoat m;
+    m.albedo = albedo;
+    m.clearcoatGloss = (1 - clearcoatGloss) * 0.1 + clearcoatGloss * 0.001;
+
+    return m;
+  }
+
+  __device__ inline float Lambda(Vector3 dir) const {
+    float lambda = (sqrt(1 + (powf(dir.x * 0.25f, 2) + powf(dir.y * 0.25f, 2) / powf(dir.z, 2))) - 1) / 2;
+  }
+
+  __device__ bool Scatter(const Ray &rayIn, const HitRecord &hitRecord, Triplet &attenuation, Ray &scattered, hiprandState *dCurandState) const {
+    Vector3 scatterDirection = hitRecord.normal + Vector3::RandomUnitVector(dCurandState);
+
+    if (scatterDirection.NearZero())
+      scatterDirection = hitRecord.normal;
+
+    Vector3 halfVector = Vector3::UnitVector(scatterDirection - rayIn.direction);
+    float eta = 0.04f;
+
+    float cosThetaD = fabsf(Vector3::Dot(halfVector, scatterDirection));
+    float m = 1.0f - cosThetaD;
+    float clearcoatWeight = (m * m) * (m * m) * m;
+
+    // GGX with modified components
+    float schlickFresnel = eta + (1 - eta) * clearcoatWeight;
+
+    float alphaSquared = clearcoatGloss * clearcoatGloss;
+    float distribution = alphaSquared - 1 / M_PI * logf(alphaSquared) * (1 + (alphaSquared - 1) * powf(halfVector.z, 2));
+    float masking = 1 / (1 + Lambda(scatterDirection)) * 1 / (1 + Lambda(-rayIn.direction));
+
+    float clearcoat = schlickFresnel * distribution * masking / 4 * Vector3::Dot(hitRecord.normal, -rayIn.direction);
+
+    scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, scatterDirection);
+    attenuation = static_cast<float>(M_PI) * Triplet(1, 1, 1) ;
     return true;
   }
 
@@ -58,7 +104,7 @@ struct Sheen {
     float sheenWeight = (m * m) * (m * m) * m;
 
     attenuation = static_cast<float>(M_PI) * sheen * sheenWeight;
-    scattered = Ray(hitRecord.point, scatterDirection);
+    scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, scatterDirection);
     return true;
   }
 
@@ -98,7 +144,7 @@ struct Glass {
       out = Vector3::Refract(Vector3::UnitVector(rayIn.direction), hitRecord.normal, refractionIndex);
     }
 
-    scattered = Ray(hitRecord.point, out);
+    scattered = Ray(hitRecord.point + (Vector3::Dot(out, hitRecord.normal) > 0.0f ? hitRecord.normal : -hitRecord.normal) * 0.0001f, out);
     return true;
   }
 
@@ -118,7 +164,7 @@ struct Metal {
 
   __device__ bool Scatter(const Ray &rayIn, const HitRecord &hitRecord, Triplet &attenuation, Ray &scattered, hiprandState *dCurandState) const {
     Vector3 reflected = Vector3::Reflect(Vector3::UnitVector(rayIn.direction), hitRecord.normal);
-    scattered = Ray(hitRecord.point, reflected + fuzz * Vector3::RandomUnitVector(dCurandState));
+    scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, reflected + fuzz * Vector3::RandomUnitVector(dCurandState));
     attenuation = albedo;
     return Vector3::Dot(scattered.direction, hitRecord.normal) > 0;
   }
@@ -149,6 +195,7 @@ struct Material {
     union {
         Lambertian lambertian;
         Metal metal;
+        Clearcoat clearcoat;
         Glass glass;
         Sheen sheen;
         DiffuseLight diffuseLight;
@@ -159,6 +206,7 @@ struct Material {
             case MaterialType::DiffuseLight: return false;
             case MaterialType::Lambertian: return lambertian.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
             case MaterialType::Metal: return metal.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
+            case MaterialType::Clearcoat: return clearcoat.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
             case MaterialType::Glass: return glass.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
             case MaterialType::Sheen: return sheen.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
         }
@@ -172,6 +220,10 @@ struct Material {
 
         case MaterialType::Metal:
             metal = Metal::Make(albedo, fuzz);
+            break;
+
+        case MaterialType::Clearcoat:
+            clearcoat = Clearcoat::Make(albedo, 0.1);
             break;
 
         case MaterialType::Glass:

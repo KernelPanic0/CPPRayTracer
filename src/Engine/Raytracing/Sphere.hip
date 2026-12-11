@@ -36,8 +36,11 @@ public:
       }
     }
 
+    Vector3 local = ray.At(root) - centre;
+    local = local * (radius / local.Length());
+
     hitRecord.t = root;
-    hitRecord.point = ray.At(hitRecord.t);
+    hitRecord.point = centre + local;
     Vector3 outwardNormal = (Vector3)(hitRecord.point - centre) / radius;
     hitRecord.SetFaceNormal(ray, outwardNormal);
     hitRecord.material = &material;

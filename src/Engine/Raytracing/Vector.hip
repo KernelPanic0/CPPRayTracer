@@ -21,14 +21,23 @@ struct Triplet {
         float x = hiprand_uniform(dCurandState);
         float y = hiprand_uniform(dCurandState);
         float z = hiprand_uniform(dCurandState);
-        return Triplet(x, y, z);
+
+        float theta = acosf(sqrtf(x));
+        float phi = 2 * Constants::pi * sin(y);
+
+        return Triplet(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi));
     }
 
     __device__ static inline Triplet Random(float min, float max, hiprandState *dCurandState) {
         float x = hiprand_uniform(dCurandState) * (max - min) + min;
         float y = hiprand_uniform(dCurandState) * (max - min) + min;
         float z = hiprand_uniform(dCurandState) * (max - min) + min;
-        return Triplet(x, y, z);
+
+        float theta = acosf(sqrtf(x));
+        float phi = 2 * Constants::pi * sin(y);
+
+        return Triplet(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi));
+        // return Triplet(x, y, z);
     }
 
     __host__ __device__ inline bool NearZero() const {

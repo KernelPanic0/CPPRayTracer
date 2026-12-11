@@ -90,7 +90,7 @@ __device__ Ray GetRay(int i, int j, CameraParams camParams, hiprandState *dCuran
 
 __device__ Triplet RayColor(Hittable **world, Ray &ray, int depth, hiprandState *dCurandState, RenderStatistics* renderStats) {
     HitRecord hitRecord;
-    Interval rayTInterval(0.1f, FLT_MAX);
+    Interval rayTInterval(0.0f, FLT_MAX);
 
     Triplet accumulation(0, 0, 0);
     Triplet throughput(1, 1, 1);
