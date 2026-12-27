@@ -4,22 +4,24 @@
 
 namespace Input {
 float lastX, lastY = 400.0f;
+float yaw = 0.0f, pitch = 1.0f;
+float sensitivity = 0.002f;
+bool mousePosDirty = false;
 void MouseCallback(GLFWwindow *window, double xpos, double ypos) {
-  ImGuiIO &io = ImGui::GetIO();
-  if (io.WantCaptureKeyboard)
-    return;
+  float xOffset = xpos - lastX;
+  float yOffset = lastY - ypos;
 
-  float xoffset = xpos - lastX;
-  float yoffset = lastY - ypos; // reversed since z-coordinates range from bottom to top
+  yaw += xOffset * sensitivity;
+  pitch = std::clamp(pitch + yOffset * sensitivity, -1.55f, 1.55f);
   lastX = xpos;
   lastY = ypos;
 
-  // Camera *camera = static_cast<Camera *>(glfwGetWindowUserPointer(window));
-  // camera->MoveCamera(xoffset, yoffset);
+  mousePosDirty = true;
 }
 
 void ProcessInput(GLFWwindow *window, bool &captureInput, CameraParams &camParams, bool &isRendering, std::unique_ptr<Renderer> &pRenderer) {
   glfwPollEvents();
+
   if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
     captureInput = false;
 
@@ -31,6 +33,12 @@ void ProcessInput(GLFWwindow *window, bool &captureInput, CameraParams &camParam
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     return;
   } else {
+    if (mousePosDirty) {
+        pRenderer->camParams.lookDirection = Vector3(cosf(pitch) * sinf(yaw), sinf(pitch), -cosf(pitch) * cosf(yaw));
+        pRenderer->ClearAccumulation();
+        mousePosDirty = false;
+    }
+
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
   }
 

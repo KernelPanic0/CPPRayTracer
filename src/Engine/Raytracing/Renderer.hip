@@ -143,13 +143,14 @@ __device__ float ComputeColor(float color, int samplesPerPixel) {
 }
 
 void Renderer::InitialiseProperties() {
-    Vector3 leftDirection = Vector3::Cross(camParams.upDirection, camParams.lookDirection);
+    Vector3 localLookDirection = Vector3::UnitVector(camParams.lookDirection);
+    Vector3 localLeftDirection = Vector3::UnitVector(Vector3::Cross(camParams.upDirection, localLookDirection));
+    Vector3 localUpDirection = Vector3::Cross(localLookDirection, localLeftDirection);
 
-    camParams.pixelDeltaHorizontal = -leftDirection * camParams.aspectRatio / camParams.imageWidth;
-    camParams.pixelDeltaVertical = -camParams.upDirection / camParams.imageHeight;
+    camParams.pixelDeltaHorizontal = -localLeftDirection * camParams.aspectRatio / camParams.imageWidth;
+    camParams.pixelDeltaVertical = -localUpDirection / camParams.imageHeight;
 
-    Vector3 viewportTopLeft = (Vector3)camParams.center + camParams.lookDirection + leftDirection * camParams.aspectRatio / 2 + camParams.upDirection / 2;
-
+    Vector3 viewportTopLeft = (Vector3)camParams.center + camParams.lookDirection + localLeftDirection * camParams.aspectRatio / 2 + localUpDirection / 2;
     camParams.pixel00Loc = viewportTopLeft + 0.5 * (camParams.pixelDeltaHorizontal + camParams.pixelDeltaVertical);
 }
 
