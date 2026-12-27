@@ -142,23 +142,14 @@ __device__ float ComputeColor(float color, int samplesPerPixel) {
     return 255.999 * intensity.Clamp(color);
 }
 
-__host__ void InitialiseProperties(CameraParams &camParams) {
-    camParams.samplesPerPixel = 200;
-    camParams.maxDepth = 15;
-    camParams.center = Vector3(0, 0, 0);
+void Renderer::InitialiseProperties() {
+    Vector3 leftDirection = Vector3::Cross(camParams.upDirection, camParams.lookDirection);
 
-    float focalLength = 1.0;
-    float viewportHeight = 2.0;
-    float viewportWidth = viewportHeight * ((float)camParams.imageWidth / (float)camParams.imageHeight);
+    camParams.pixelDeltaHorizontal = -leftDirection * camParams.aspectRatio / camParams.imageWidth;
+    camParams.pixelDeltaVertical = -camParams.upDirection / camParams.imageHeight;
 
-    Vector3 cameraCenter(0, 0, 0);
-    Vector3 viewportHorizontal(viewportWidth, 0, 0);
-    Vector3 viewportVertical(0, -viewportHeight, 0); // Y inverted to match image coordinates
+    Vector3 viewportTopLeft = (Vector3)camParams.center + camParams.lookDirection + leftDirection * camParams.aspectRatio / 2 + camParams.upDirection / 2;
 
-    camParams.pixelDeltaHorizontal = viewportHorizontal / camParams.imageWidth;
-    camParams.pixelDeltaVertical = viewportVertical / camParams.imageHeight;
-
-    Vector3 viewportTopLeft = (Vector3)cameraCenter - Vector3(0, 0, focalLength) - viewportHorizontal / 2 - viewportVertical / 2;
     camParams.pixel00Loc = viewportTopLeft + 0.5 * (camParams.pixelDeltaHorizontal + camParams.pixelDeltaVertical);
 }
 
@@ -209,33 +200,49 @@ Renderer::Renderer(int width, int height) {
     Resize(width, height);
 }
 
-void Renderer::RenderAccumulation() {
-    hipMemset(dAccumulationBuffer, 0, camParams.imageWidth * camParams.imageHeight * sizeof(Triplet));
-
-    isRendering = true;
-    canvasEmpty = false;
+void Renderer::RenderSample() {
     dim3 threads(16, 16);
     dim3 blocks((camParams.imageWidth + threads.x - 1) / threads.x, (camParams.imageHeight + threads.y - 1) / threads.y);
 
-    for (int i = 1; i < camParams.samplesPerPixel; i++) {
-        RenderSampleKernel<<<blocks, threads>>>(dFramebuffer, dAccumulationBuffer, dWorld, camParams.imageWidth, camParams.imageHeight, camParams, dRandState, i, renderStats);
+    RenderSampleKernel<<<blocks, threads>>>(dFramebuffer, dAccumulationBuffer, dWorld, camParams.imageWidth, camParams.imageHeight, camParams, dRandState, accumulationSampleIndex, renderStats);
 
-        checkHipErrors(hipDeviceSynchronize());
-        checkHipErrors(hipMemcpy(hOutputBuffer, dFramebuffer, numPixels * 3 * sizeof(uint8_t), hipMemcpyDeviceToHost));
-        *progress = (float)i/(float)camParams.samplesPerPixel;
+    checkHipErrors(hipDeviceSynchronize());
+    checkHipErrors(hipMemcpy(hOutputBuffer, dFramebuffer, numPixels * 3 * sizeof(uint8_t), hipMemcpyDeviceToHost));
+}
+
+void Renderer::ClearAccumulation() {
+    accumulationSampleIndex = 1;
+    hipMemset(dAccumulationBuffer, 0, camParams.imageWidth * camParams.imageHeight * sizeof(Triplet));
+    InitialiseProperties();
+}
+
+void Renderer::RenderAccumulation() {
+    isRendering = true;
+    ClearAccumulation();
+
+    while (accumulationSampleIndex < camParams.samplesPerPixel) {
+        if (isRendering == false)
+            break;
+
+        RenderSample();
+        accumulationSampleIndex++;
+
+        *progress = (float)accumulationSampleIndex/(float)camParams.samplesPerPixel;
     }
     isRendering = false;
 }
 
 void Renderer::RenderFrame() {
     isRendering = true;
-    canvasEmpty = false;
     int bucketSize = 64;
     dim3 threads(16, 16);
     int streamIdx = 0;
 
     for (int x = 0; x < camParams.imageWidth; x += bucketSize) {
         for (int y = 0; y < camParams.imageHeight; y += bucketSize) {
+            if (isRendering == false)
+                break;
+
             int currentBucketWidth = std::min(bucketSize, camParams.imageWidth - x);
             int currentBucketHeight = std::min(bucketSize, (int)camParams.imageHeight - y);
 
@@ -283,12 +290,11 @@ void Renderer::Resize(int width, int height) {
     camParams.imageHeight = height;
     sizeDirty = true;
 
-    InitialiseProperties(camParams);
+    InitialiseProperties();
 
     numPixels = width * height;
 
     hipMemset(progress, 0.0f, sizeof(float));
-    canvasEmpty = true;
     if (hOutputBuffer) {
         checkHipErrors(hipHostFree(hOutputBuffer));
         checkHipErrors(hipFree(dAccumulationBuffer));

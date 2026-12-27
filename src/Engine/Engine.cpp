@@ -30,10 +30,8 @@ void Engine::RenderFrame() {
 
 void Engine::MainLoop() {
     while (!glfwWindowShouldClose(pWindow->window)) {
-        Input::ProcessInput(pWindow->window, Settings::uiVisible);
+        Input::ProcessInput(pWindow->window, pRenderer->captureInput, pRenderer->camParams, pRenderer->isRendering, pRenderer);
         Settings::updateDeltaTime();
-
-        // compute ray tracing logic
 
         // render
         RenderFrame();

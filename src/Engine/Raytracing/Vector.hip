@@ -67,6 +67,14 @@ struct Triplet {
         return Triplet(-x, -y, -z);
     }
 
+    __host__ __device__ inline Triplet &operator-=(const Triplet &otherTriplet) {
+        x -= otherTriplet.x;
+        y -= otherTriplet.y;
+        z -= otherTriplet.z;
+        return *this;
+    }
+
+
     // *
     __host__ __device__ inline Triplet operator*(const Triplet &otherTriplet) const {
         return Triplet(x * otherTriplet.x, y * otherTriplet.y, z * otherTriplet.z);

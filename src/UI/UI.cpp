@@ -66,7 +66,7 @@ void UI::Render(ImTextureID texture, std::unique_ptr<Renderer> &pRenderer, World
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
         }
 
-        static const char *items[]{"Bucket", "Progressive"};
+        static const char *items[]{"Progressive", "Bucket"};
         static int selectedItem = 0;
         if (ImGui::Combo("Rendering method", &selectedItem, items, IM_ARRAYSIZE(items))) {
             // Here event is fired
@@ -83,6 +83,13 @@ void UI::Render(ImTextureID texture, std::unique_ptr<Renderer> &pRenderer, World
         if (pRenderer->isRendering) {
             ImGui::PopItemFlag();
             ImGui::PopStyleVar();
+        }
+
+        ImGui::Separator();
+        ImGui::Checkbox("Interactive", &pRenderer->captureInput);
+
+        if (pRenderer->captureInput) {
+            ImGui::TextColored(ImVec4(0.4, 0.4, 0.4, 1.0), "Press ESC to free the mouse");
         }
 
         ImGui::Separator();
@@ -104,7 +111,7 @@ void UI::Render(ImTextureID texture, std::unique_ptr<Renderer> &pRenderer, World
             } else {
                 workerThread = std::jthread([&pRenderer, &pWorld](std::stop_token st) {
                     pRenderer->UpdateWorld(pWorld);
-                    if (selectedItem == 1) { // progressive accumulation
+                    if (selectedItem == 0) { // progressive accumulation
                         pRenderer->RenderAccumulation();
                     } else { // bucket
                         pRenderer->RenderFrame();
@@ -113,7 +120,7 @@ void UI::Render(ImTextureID texture, std::unique_ptr<Renderer> &pRenderer, World
             }
         }
 
-        if (pRenderer->isRendering || pRenderer->canvasEmpty) {
+        if (pRenderer->isRendering || *pRenderer->progress == 1.0f) {
             ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
         }
@@ -122,7 +129,7 @@ void UI::Render(ImTextureID texture, std::unique_ptr<Renderer> &pRenderer, World
             stbi_write_png("output.png", pRenderer->camParams.imageWidth, pRenderer->camParams.imageHeight, 3, pRenderer->hOutputBuffer, pRenderer->camParams.imageWidth * 3 * sizeof(uint8_t));
         }
 
-        if (pRenderer->isRendering || pRenderer->canvasEmpty) {
+        if (pRenderer->isRendering || *pRenderer->progress == 1.0f) {
             ImGui::PopItemFlag();
             ImGui::PopStyleVar();
         }

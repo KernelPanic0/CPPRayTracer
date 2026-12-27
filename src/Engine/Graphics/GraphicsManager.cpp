@@ -29,6 +29,5 @@ void GraphicsManager::RenderObjects(std::shared_ptr<Window> &pWindow, std::uniqu
 
     pUserInterface->Render((ImTextureID)(intptr_t)outputBufferTexture, pRenderer, pWorld);
 
-    // render everything
     glfwSwapBuffers(pWindow->window);
 }
