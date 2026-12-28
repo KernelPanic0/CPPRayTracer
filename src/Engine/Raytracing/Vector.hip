@@ -201,3 +201,24 @@ struct Vector3 : Triplet {
         return Vector3(x / t, y / t, z / t);
     }
 };
+
+struct Frame {
+    Vector3 t, b, n;
+
+    __device__ Frame(const Vector3& normal): n(normal) {
+        float sign = copysignf(1.0, n.z);
+        float a = -1.0f / (sign + n.z);
+        float c = n.x * n.y * a;
+
+        t = Vector3(1 + sign * n.x * n.x * a, sign * c, -sign * n.x);
+        b = Vector3(c, sign + n.y * n.y * a, -n.y);
+    }
+
+    __device__ Vector3 ToLocal(const Vector3 &v) const {
+        return Vector3(Vector3::Dot(v, t), Vector3::Dot(v, b), Vector3::Dot(v, n));
+    }
+
+    __device__ Vector3 ToWorld(const Vector3 &v) const {
+        return v.x * t + v.y * b + v.z * n;
+    }
+};

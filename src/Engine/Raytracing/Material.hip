@@ -33,44 +33,66 @@ struct Lambertian {
 
 struct Clearcoat {
   Triplet albedo;
-  float clearcoatGloss;
+  float geometricRoughness;
 
-  __host__ __device__ static Clearcoat Make(Triplet albedo = Triplet(1, 1, 1), float clearcoatGloss = 0.1f) {
+  __host__ __device__ static Clearcoat Make(Triplet albedo = Triplet(1, 1, 1), float clearcoatGloss = 0.9f) {
     Clearcoat m;
     m.albedo = albedo;
-    m.clearcoatGloss = (1 - clearcoatGloss) * 0.1 + clearcoatGloss * 0.001;
+    m.geometricRoughness = (1 - clearcoatGloss) * 0.1 + clearcoatGloss * 0.001;
 
     return m;
   }
 
   __device__ inline float Lambda(Vector3 dir) const {
-    float lambda = (sqrt(1 + (powf(dir.x * 0.25f, 2) + powf(dir.y * 0.25f, 2) / powf(dir.z, 2))) - 1) / 2;
+    float numerator = powf(dir.x * 0.25f, 2) + powf(dir.y * 0.25f, 2);
+    float denominator = powf(dir.z, 2);
+    float lambda = (sqrtf(1.0f + numerator / denominator) - 1.0f) / 2.0f;
+
+    return lambda;
   }
 
   __device__ bool Scatter(const Ray &rayIn, const HitRecord &hitRecord, Triplet &attenuation, Ray &scattered, hiprandState *dCurandState) const {
-    Vector3 scatterDirection = hitRecord.normal + Vector3::RandomUnitVector(dCurandState);
+    Frame frame(hitRecord.normal);
 
-    if (scatterDirection.NearZero())
-      scatterDirection = hitRecord.normal;
+    float x = hiprand_uniform(dCurandState);
+    float y = hiprand_uniform(dCurandState);
 
-    Vector3 halfVector = Vector3::UnitVector(scatterDirection - rayIn.direction);
-    float eta = 0.04f;
+    float roughnessSquared = geometricRoughness * geometricRoughness;
+    float cosElevation = sqrtf((1 - powf(roughnessSquared, 1 - x)) / (1 - roughnessSquared));
+    float sinElevation = sqrtf(fmaxf(0.f, 1 - cosElevation * cosElevation));
+    float hAzimuth = 2 * M_PI * y;
 
-    float cosThetaD = fabsf(Vector3::Dot(halfVector, scatterDirection));
+    Vector3 h = frame.ToWorld(Vector3::UnitVector(Vector3(
+        sinElevation * cosf(hAzimuth),
+        sinElevation * sinf(hAzimuth),
+        cosElevation
+    )));
+    Vector3 wi = -Vector3::UnitVector(rayIn.direction);
+    Vector3 wo = 2 * Vector3::Dot(wi, h) * h - wi;
+
+    if (Vector3::Dot(hitRecord.normal, wo) <= 0.0f)
+        return false;
+
+    // Fresnel term
+    float r0 = 0.04f;
+    float cosThetaD = fabsf(Vector3::Dot(h, wo));
     float m = 1.0f - cosThetaD;
+
     float clearcoatWeight = (m * m) * (m * m) * m;
+    float schlickFresnel = r0 + (1 - r0) * clearcoatWeight;
 
-    // GGX with modified components
-    float schlickFresnel = eta + (1 - eta) * clearcoatWeight;
+    // Distribution term
+    float distribution = (roughnessSquared - 1) / (M_PI * logf(roughnessSquared) * (1 + (roughnessSquared - 1) * powf(frame.ToLocal(h).z, 2)));
+    
+    // Masking term
+    float masking = 1 / (1 + Lambda(frame.ToLocal(wi))) * 1 / (1 + Lambda(frame.ToLocal(wo)));
 
-    float alphaSquared = clearcoatGloss * clearcoatGloss;
-    float distribution = alphaSquared - 1 / M_PI * logf(alphaSquared) * (1 + (alphaSquared - 1) * powf(halfVector.z, 2));
-    float masking = 1 / (1 + Lambda(scatterDirection)) * 1 / (1 + Lambda(-rayIn.direction));
+    float clearcoat = schlickFresnel * distribution * masking / (4 * fabsf(Vector3::Dot(hitRecord.normal, wi)));
+    float weight = schlickFresnel * masking * Vector3::Dot(hitRecord.normal, wo) * Vector3::Dot(h, wo) / fabsf((Vector3::Dot(hitRecord.normal, wi) * cosElevation));
 
-    float clearcoat = schlickFresnel * distribution * masking / 4 * Vector3::Dot(hitRecord.normal, -rayIn.direction);
+    scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, wo);
+    attenuation = clearcoat * Triplet(1, 1, 1);
 
-    scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, scatterDirection);
-    attenuation = static_cast<float>(M_PI) * Triplet(1, 1, 1) ;
     return true;
   }
 
@@ -223,7 +245,7 @@ struct Material {
             break;
 
         case MaterialType::Clearcoat:
-            clearcoat = Clearcoat::Make(albedo, 0.1);
+            clearcoat = Clearcoat::Make(albedo, 0.5);
             break;
 
         case MaterialType::Glass:
