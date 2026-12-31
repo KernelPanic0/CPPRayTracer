@@ -1,3 +1,3 @@
 #pragma once
 
-enum class MaterialType { Lambertian, Sheen, Glass, Clearcoat, Metal, DiffuseLight };
+enum class MaterialType { Diffuse, Sheen, Glass, Clearcoat, Metal, DiffuseLight };

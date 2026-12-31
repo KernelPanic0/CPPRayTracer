@@ -8,23 +8,56 @@
 #define __device__
 #endif
 
-struct Lambertian {
+struct Diffuse {
   Triplet albedo;
+  float roughness;
+  float subsurfaceAmount;
 
-  __host__ __device__ static Lambertian Make(Triplet albedo) {
-    Lambertian m;
+  __host__ __device__ static Diffuse Make(Triplet albedo) {
+    Diffuse m;
     m.albedo = albedo;
+    m.roughness = 0.1;
+    m.subsurfaceAmount = 0.1;
+
     return m;
   }
 
+  __device__ inline float FresnelTerm(Vector3 w, Vector3 n, float grazingFresnel) const {
+    float cosTheta = fabsf(Vector3::Dot(n, w));
+    float m = 1.0f - cosTheta;
+
+    float diffuseWeight = (m * m) * (m * m) * m;
+    float schlickFresnel = 1.0f + (grazingFresnel - 1.0f) * diffuseWeight;
+
+    return schlickFresnel;
+  }
+
   __device__ bool Scatter(const Ray &rayIn, const HitRecord &hitRecord, Triplet &attenuation, Ray &scattered, hiprandState *dCurandState) const {
-    Vector3 scatterDirection = hitRecord.normal + Vector3::RandomUnitVector(dCurandState);
+    Vector3 wi = -Vector3::UnitVector(rayIn.direction);
+    Vector3 wo = Vector3::UnitVector(hitRecord.normal + Vector3::RandomUnitVector(dCurandState));
 
-    if (scatterDirection.NearZero())
-      scatterDirection = hitRecord.normal;
+    if (wo.NearZero())
+      wo = hitRecord.normal;
 
-    scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, scatterDirection);
-    attenuation = albedo;
+    Vector3 h = Vector3::UnitVector(wi + wo);
+    float nwo = fabsf(Vector3::Dot(hitRecord.normal, wo));
+    float nwi = fabsf(Vector3::Dot(hitRecord.normal, wi));
+    float hwo = fabsf(Vector3::Dot(h, wo));
+
+    float grazingFresnel = 0.5f + 2.0f * roughness * powf(hwo, 2.0f);
+    float fdin = FresnelTerm(wi, hitRecord.normal, grazingFresnel);
+    float fdout = FresnelTerm(wo, hitRecord.normal, grazingFresnel);
+
+    Triplet baseDiffuse = albedo / M_PI * (fdin * fdout) * nwo;
+    float ssGrazingFresnel = roughness * powf(hwo, 2.0f);
+    float ssfdin = FresnelTerm(wi, hitRecord.normal, ssGrazingFresnel);
+    float ssfdout = FresnelTerm(wo, hitRecord.normal, ssGrazingFresnel);
+
+    Triplet subsurface = 1.25 * albedo / M_PI * (ssfdin * ssfdout * (1.0f / (nwi + nwo) - 0.5) + 0.5) * nwo;
+    Triplet diffuse = (1.0f - subsurfaceAmount) * baseDiffuse + subsurfaceAmount * subsurface;
+    
+    scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, wo);
+    attenuation = diffuse * (M_PI / nwo);
     return true;
   }
 
@@ -88,10 +121,10 @@ struct Clearcoat {
     float masking = 1 / (1 + Lambda(frame.ToLocal(wi))) * 1 / (1 + Lambda(frame.ToLocal(wo)));
 
     float clearcoat = schlickFresnel * distribution * masking / (4 * fabsf(Vector3::Dot(hitRecord.normal, wi)));
-    float weight = schlickFresnel * masking * Vector3::Dot(hitRecord.normal, wo) * Vector3::Dot(h, wo) / fabsf((Vector3::Dot(hitRecord.normal, wi) * cosElevation));
+    float weight = schlickFresnel * masking * Vector3::Dot(hitRecord.normal, wo) * fabsf(Vector3::Dot(h, wo)) / fabsf((Vector3::Dot(hitRecord.normal, wi) * cosElevation));
 
     scattered = Ray(hitRecord.point + hitRecord.normal * 0.0001f, wo);
-    attenuation = clearcoat * Triplet(1, 1, 1);
+    attenuation = Triplet(weight, weight, weight);
 
     return true;
   }
@@ -215,7 +248,7 @@ struct DiffuseLight {
 struct Material {
     MaterialType type;
     union {
-        Lambertian lambertian;
+        Diffuse diffuse;
         Metal metal;
         Clearcoat clearcoat;
         Glass glass;
@@ -226,7 +259,7 @@ struct Material {
     __device__ bool Scatter(Ray rayIn, HitRecord hitRecord, Triplet &attenuation, Ray &scattered, hiprandState *dCurandState) const {
         switch (type) {
             case MaterialType::DiffuseLight: return false;
-            case MaterialType::Lambertian: return lambertian.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
+            case MaterialType::Diffuse: return diffuse.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
             case MaterialType::Metal: return metal.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
             case MaterialType::Clearcoat: return clearcoat.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
             case MaterialType::Glass: return glass.Scatter(rayIn, hitRecord, attenuation, scattered, dCurandState);
@@ -236,8 +269,8 @@ struct Material {
 
     __host__ __device__ Material(MaterialType type, Triplet albedo, float fuzz, float intensity) : type(type) {
         switch (type) {
-        case MaterialType::Lambertian:
-            lambertian = Lambertian::Make(albedo);
+        case MaterialType::Diffuse:
+            diffuse = Diffuse::Make(albedo);
             break;
 
         case MaterialType::Metal:
@@ -245,7 +278,7 @@ struct Material {
             break;
 
         case MaterialType::Clearcoat:
-            clearcoat = Clearcoat::Make(albedo, 0.5);
+            clearcoat = Clearcoat::Make(albedo, 0.7);
             break;
 
         case MaterialType::Glass:
